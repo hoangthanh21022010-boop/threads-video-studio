@@ -23,6 +23,7 @@ type BgmPreset =
   | 'none';
 type FilterStyle = 'funny' | 'deep' | 'drama';
 type TargetDuration = '60-90s' | '30-45s';
+type CommentSource = 'manual' | 'public';
 
 interface VoicePreset {
   id: string;
@@ -505,6 +506,7 @@ function measureAudioDuration(dataUrl: string) {
 export default function ThreadsAutoVideoStudio() {
   const [threadUrl, setThreadUrl] = useState('');
   const [rawComments, setRawComments] = useState('');
+  const [commentSource, setCommentSource] = useState<CommentSource>('manual');
   const [style, setStyle] = useState<FilterStyle>('funny');
   const [targetDuration, setTargetDuration] = useState<TargetDuration>('60-90s');
   const [voicePresetId, setVoicePresetId] = useState('hoaimy-normal');
@@ -1101,7 +1103,11 @@ export default function ThreadsAutoVideoStudio() {
       setErrorMessage('Hãy dán liên kết bài viết Threads trước.');
       return;
     }
-    if (rawComments.trim() && rawComments.trim().length < 10) {
+    if (
+      commentSource === 'manual' &&
+      rawComments.trim() &&
+      rawComments.trim().length < 10
+    ) {
       setErrorMessage('Hãy dán ít nhất 10 ký tự bình luận hoặc để trống nếu chỉ làm bài gốc.');
       return;
     }
@@ -1153,8 +1159,53 @@ export default function ThreadsAutoVideoStudio() {
         avatarBase64: parsedThread.avatarBase64 || null,
       };
       const nextScenes: SceneItem[] = [mainScene];
+      let publicCommentCount: number | null = null;
 
-      if (rawComments.trim()) {
+      if (commentSource === 'public') {
+        setCurrentStep('Đang tìm bình luận công khai trong trang Threads...');
+        const commentsResponse = await fetch('/api/magic-thread', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            url: threadUrl.trim(),
+            mainPostText: parsedThread.content,
+          }),
+        });
+        const commentsData: unknown = await commentsResponse.json();
+        if (!commentsResponse.ok) {
+          throw new Error(
+            errorFromPayload(commentsData, 'Không đọc được bình luận công khai từ Threads.')
+          );
+        }
+        if (
+          !commentsData ||
+          typeof commentsData !== 'object' ||
+          !('comments' in commentsData) ||
+          !Array.isArray(commentsData.comments) ||
+          !commentsData.comments.every((comment) => typeof comment === 'string')
+        ) {
+          throw new Error('Threads trả về danh sách bình luận không hợp lệ.');
+        }
+
+        const comments = commentsData.comments as string[];
+        publicCommentCount = comments.length;
+        const maxScenesForDuration = targetDuration === '60-90s' ? 12 : 6;
+        for (const text of comments.slice(0, maxScenesForDuration - 1)) {
+          const previousScene = nextScenes[nextScenes.length - 1];
+          nextScenes.push({
+            ...EMPTY_SCENE,
+            id: `public-comment-${createId()}`,
+            type: 'reply',
+            authorName: 'Bình luận Threads',
+            username: 'threads.reply',
+            parentText: previousScene.text,
+            text,
+            likes: '—',
+            comments: '—',
+            reposts: '—',
+          });
+        }
+      } else if (rawComments.trim()) {
         setCurrentStep('AI đang chọn lọc bình luận bạn đã dán...');
         const filterResponse = await fetch('/api/filter-comments', {
           method: 'POST',
@@ -1204,8 +1255,15 @@ export default function ThreadsAutoVideoStudio() {
 
       setCurrentStep('Đang phát thử toàn bộ video...');
       await playSequence(generatedScenes, previewContext);
+      const notices: string[] = [];
       if (parsedThread.imageWarning) {
-        setCurrentStep('Video đã tạo. Một số ảnh Threads không tải được; bạn có thể tự tải ảnh lên.');
+        notices.push('Một số ảnh Threads không tải được; bạn có thể tự tải ảnh lên.');
+      }
+      if (publicCommentCount === 0) {
+        notices.push('Không trích xuất được bình luận công khai; video chỉ có bài viết gốc.');
+      }
+      if (notices.length > 0) {
+        setCurrentStep(`Video đã tạo. ${notices.join(' ')}`);
       }
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : 'Không thể tạo video lúc này.');
@@ -1503,19 +1561,39 @@ export default function ThreadsAutoVideoStudio() {
             />
 
             <label className="mb-1 mt-3 block text-xs text-zinc-300">
-              Bình luận thật đã copy (tùy chọn)
+              Nguồn bình luận
+              <select
+                value={commentSource}
+                onChange={(event) => setCommentSource(event.target.value as CommentSource)}
+                className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-800 px-2.5 py-2 text-xs"
+              >
+                <option value="manual">Tôi sẽ dán bình luận</option>
+                <option value="public">Quét bình luận công khai từ bài viết</option>
+              </select>
             </label>
-            <textarea
-              value={rawComments}
-              onChange={(event) => setRawComments(event.target.value)}
-              rows={4}
-              maxLength={15_000}
-              placeholder="Dán bình luận bạn đã copy từ Threads. AI chỉ chọn lọc từ nội dung này; để trống nếu chỉ muốn làm video bài gốc."
-              className="w-full resize-y rounded-xl border border-zinc-700 bg-zinc-800 px-3 py-2.5 text-xs leading-relaxed outline-none focus:border-emerald-400"
-            />
-            <p className="mt-1 text-[11px] text-zinc-500">
-              Bình luận không được tự động tải từ Threads; chỉ bình luận bạn dán mới được dùng.
-            </p>
+            {commentSource === 'manual' ? (
+              <>
+                <label className="mb-1 block text-xs text-zinc-300">
+                  Bình luận thật đã copy (tùy chọn)
+                </label>
+                <textarea
+                  value={rawComments}
+                  onChange={(event) => setRawComments(event.target.value)}
+                  rows={4}
+                  maxLength={15_000}
+                  placeholder="Dán bình luận bạn đã copy từ Threads. AI chỉ chọn lọc từ nội dung này; để trống nếu chỉ muốn làm video bài gốc."
+                  className="w-full resize-y rounded-xl border border-zinc-700 bg-zinc-800 px-3 py-2.5 text-xs leading-relaxed outline-none focus:border-emerald-400"
+                />
+                <p className="mt-1 text-[11px] text-zinc-500">
+                  Chế độ này chỉ dùng bình luận bạn tự dán.
+                </p>
+              </>
+            ) : (
+              <p className="text-[11px] text-zinc-500">
+                Chỉ dùng bình luận công khai trích xuất được từ HTML của bài viết; không tạo thêm
+                bình luận, tên người dùng hoặc số liệu tương tác.
+              </p>
+            )}
             <p className="mt-1 text-[11px] text-zinc-500">
               Khi dùng AI, phần văn bản được gửi tới Gemini; nếu Threads chặn metadata, URL có thể
               được gửi tới Microlink. Văn bản giọng đọc được gửi tới dịch vụ Edge TTS.
