@@ -1,5 +1,22 @@
 # Threads Video Studio
 
+## Threads Auto Video
+
+The home page turns a public Threads post and comments you provide into a vertical video. Paste
+the post URL; optionally paste copied comments for Gemini to curate, generate Vietnamese narration,
+choose procedural or custom background music, preview, and export in the browser.
+
+Copy `.env.example` to `.env.local` and set `GEMINI_API_KEY` to enable comment curation. Keep the
+key private and configure it as a secret environment variable on your deployment host. Without a
+Gemini key, post-only videos can still be created.
+
+The parser may send a public Threads URL to Microlink if direct metadata fetching fails. Pasted
+comments are sent to Gemini only when curation is requested, and narration text is sent to the
+Edge TTS service. Comments are not scraped automatically or invented.
+
+Run the app with `npm run dev`. Video export uses browser `MediaRecorder` and is supported only in
+browsers that provide canvas capture and audio recording.
+
 <img src="https://github.com/remotion-dev/template-next/assets/1629785/9092db5f-7c0c-4d38-97c4-5f5a61f5cc098" />
 <br/>
 <br/>
