@@ -15,6 +15,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 type SceneType = 'standard' | 'reply' | 'meme';
 type BgmPreset = 'lofi' | 'dramatic' | 'custom' | 'none';
 type FilterStyle = 'funny' | 'deep' | 'drama';
+type TargetDuration = '60-90s' | '30-45s';
 
 interface WordTiming {
   word: string;
@@ -65,7 +66,7 @@ interface TimelineSlot {
   totalDuration: number;
 }
 
-const MAX_SCENES = 7;
+const MAX_SCENES = 12;
 const MAX_SCENE_TEXT_LENGTH = 1_200;
 const AUDIO_GAP_SECONDS = 0.85;
 
@@ -323,6 +324,13 @@ function createId() {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
+function formatSeconds(seconds: number) {
+  const roundedSeconds = Math.max(0, Math.round(seconds));
+  const minutes = Math.floor(roundedSeconds / 60);
+  const remainder = roundedSeconds % 60;
+  return `${minutes}:${remainder.toString().padStart(2, '0')}`;
+}
+
 function measureAudioDuration(dataUrl: string) {
   return new Promise<number>((resolve, reject) => {
     const audio = new Audio();
@@ -356,6 +364,7 @@ export default function ThreadsAutoVideoStudio() {
   const [threadUrl, setThreadUrl] = useState('');
   const [rawComments, setRawComments] = useState('');
   const [style, setStyle] = useState<FilterStyle>('funny');
+  const [targetDuration, setTargetDuration] = useState<TargetDuration>('60-90s');
   const [voice, setVoice] = useState('vi-VN-HoaiMyNeural');
   const [bgmPreset, setBgmPreset] = useState<BgmPreset>('lofi');
   const [bgmVolume, setBgmVolume] = useState(0.16);
@@ -385,6 +394,11 @@ export default function ThreadsAutoVideoStudio() {
 
   sceneListRef.current = scenes;
   activeSceneIndexRef.current = activeSceneIdx;
+
+  const estimatedDuration = scenes.reduce(
+    (total, scene) => total + scene.duration + AUDIO_GAP_SECONDS,
+    0
+  );
 
   const drawSceneFrame = useCallback((scene: SceneItem | undefined, localTime: number) => {
     const canvas = canvasRef.current;
@@ -955,6 +969,7 @@ export default function ThreadsAutoVideoStudio() {
             rawText: rawComments.trim(),
             mainPostText: parsedThread.content,
             style,
+            targetDuration,
           }),
         });
         const filterData: unknown = await filterResponse.json();
@@ -971,7 +986,8 @@ export default function ThreadsAutoVideoStudio() {
         }
 
         const comments = filterData.scenes as CuratedComment[];
-        for (const comment of comments.slice(0, MAX_SCENES - 1)) {
+        const maxScenesForDuration = targetDuration === '60-90s' ? 12 : 6;
+        for (const comment of comments.slice(0, maxScenesForDuration - 1)) {
           const previousScene = nextScenes[nextScenes.length - 1];
           nextScenes.push({
             ...EMPTY_SCENE,
@@ -1310,8 +1326,12 @@ export default function ThreadsAutoVideoStudio() {
               Khi dùng AI, phần văn bản được gửi tới Gemini; nếu Threads chặn metadata, URL có thể
               được gửi tới Microlink. Văn bản giọng đọc được gửi tới dịch vụ Edge TTS.
             </p>
+            <p className="mt-1 text-[11px] text-zinc-500">
+              Thời lượng là ước tính theo giọng đọc thực tế; video có thể ngắn hơn nếu không có đủ
+              bình luận thật phù hợp.
+            </p>
 
-            <div className="mt-3 grid grid-cols-2 gap-3">
+            <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
               <label className="text-xs text-zinc-300">
                 Phong cách chọn lọc
                 <select
@@ -1322,6 +1342,17 @@ export default function ThreadsAutoVideoStudio() {
                   <option value="funny">Hài hước / Mặn mòi</option>
                   <option value="deep">Chữa lành / Sâu sắc</option>
                   <option value="drama">Tranh luận / Drama</option>
+                </select>
+              </label>
+              <label className="text-xs text-zinc-300">
+                Độ dài mục tiêu
+                <select
+                  value={targetDuration}
+                  onChange={(event) => setTargetDuration(event.target.value as TargetDuration)}
+                  className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-800 px-2.5 py-2 text-xs"
+                >
+                  <option value="60-90s">60–90 giây (8–12 cảnh)</option>
+                  <option value="30-45s">30–45 giây (4–6 cảnh)</option>
                 </select>
               </label>
               <label className="text-xs text-zinc-300">
@@ -1416,7 +1447,7 @@ export default function ThreadsAutoVideoStudio() {
             <div className="rounded-2xl border border-zinc-800 bg-zinc-900 p-4">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-sm font-semibold text-zinc-100">
-                  Kịch bản ({scenes.length}/{MAX_SCENES} cảnh)
+                  Kịch bản ({scenes.length}/{MAX_SCENES} cảnh) · ~{formatSeconds(estimatedDuration)}
                 </h2>
                 <div className="flex items-center gap-3">
                   <button
