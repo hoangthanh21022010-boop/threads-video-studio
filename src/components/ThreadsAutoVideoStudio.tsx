@@ -13,9 +13,83 @@ import {
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 type SceneType = 'standard' | 'reply' | 'meme';
-type BgmPreset = 'lofi' | 'dramatic' | 'custom' | 'none';
+type BgmPreset =
+  | 'lofi'
+  | 'dramatic'
+  | 'meme-hype'
+  | 'meme-funny'
+  | 'meme-chaos'
+  | 'custom'
+  | 'none';
 type FilterStyle = 'funny' | 'deep' | 'drama';
 type TargetDuration = '60-90s' | '30-45s';
+
+interface VoicePreset {
+  id: string;
+  label: string;
+  voice: string;
+  rate: string;
+  pitch: string;
+}
+
+const VOICE_PRESETS: VoicePreset[] = [
+  {
+    id: 'hoaimy-normal',
+    label: 'Nữ — Hoài My (Tự nhiên)',
+    voice: 'vi-VN-HoaiMyNeural',
+    rate: '+0%',
+    pitch: '+0Hz',
+  },
+  {
+    id: 'hoaimy-tiktok',
+    label: 'Nữ TikTok — Hoài My',
+    voice: 'vi-VN-HoaiMyNeural',
+    rate: '+18%',
+    pitch: '+4Hz',
+  },
+  {
+    id: 'hoaimy-chill',
+    label: 'Nữ tâm sự — Hoài My',
+    voice: 'vi-VN-HoaiMyNeural',
+    rate: '-6%',
+    pitch: '-3Hz',
+  },
+  {
+    id: 'namminh-normal',
+    label: 'Nam — Nam Minh (Trầm ấm)',
+    voice: 'vi-VN-NamMinhNeural',
+    rate: '+0%',
+    pitch: '+0Hz',
+  },
+  {
+    id: 'namminh-story',
+    label: 'Nam kể chuyện — Nam Minh',
+    voice: 'vi-VN-NamMinhNeural',
+    rate: '+15%',
+    pitch: '-3Hz',
+  },
+  {
+    id: 'namminh-deep',
+    label: 'Nam radio đêm — Nam Minh',
+    voice: 'vi-VN-NamMinhNeural',
+    rate: '-5%',
+    pitch: '-8Hz',
+  },
+  {
+    id: 'jenny-en',
+    label: 'Nữ tiếng Anh — Jenny (US)',
+    voice: 'en-US-JennyNeural',
+    rate: '+5%',
+    pitch: '+0Hz',
+  },
+  {
+    id: 'andrew-en',
+    label: 'Nam tiếng Anh — Andrew (US)',
+    voice: 'en-US-AndrewNeural',
+    rate: '+5%',
+    pitch: '+0Hz',
+  },
+];
 
 interface WordTiming {
   word: string;
@@ -206,7 +280,75 @@ async function buildBackgroundAudio(
   master.gain.linearRampToValueAtTime(0.001, duration);
   master.connect(offline.destination);
 
-  if (preset === 'lofi') {
+  if (preset === 'meme-hype') {
+    const stepDuration = 60 / 138 / 2;
+    const bassNotes = [65.41, 65.41, 77.78, 87.31, 98, 87.31, 77.78, 58.27];
+
+    for (let step = 0, start = 0; start < duration; step += 1, start += stepDuration) {
+      const end = Math.min(duration, start + stepDuration * 0.9);
+      const kick = offline.createOscillator();
+      kick.type = 'sine';
+      kick.frequency.setValueAtTime(135, start);
+      kick.frequency.exponentialRampToValueAtTime(42, start + Math.min(0.14, end - start));
+      const kickGain = offline.createGain();
+      kickGain.gain.setValueAtTime(0.3, start);
+      kickGain.gain.exponentialRampToValueAtTime(0.001, end);
+      kick.connect(kickGain);
+      kickGain.connect(master);
+      kick.start(start);
+      kick.stop(end);
+
+      const bass = offline.createOscillator();
+      bass.type = 'sawtooth';
+      bass.frequency.setValueAtTime(bassNotes[step % bassNotes.length], start);
+      const bassFilter = offline.createBiquadFilter();
+      bassFilter.type = 'lowpass';
+      bassFilter.frequency.value = 520;
+      const bassGain = offline.createGain();
+      bassGain.gain.setValueAtTime(0.11, start);
+      bassGain.gain.exponentialRampToValueAtTime(0.001, end);
+      bass.connect(bassFilter);
+      bassFilter.connect(bassGain);
+      bassGain.connect(master);
+      bass.start(start);
+      bass.stop(end);
+    }
+  } else if (preset === 'meme-funny') {
+    const notes = [392, 493.88, 587.33, 659.25, 587.33, 493.88, 440, 523.25];
+    const stepDuration = 60 / 124 / 2;
+
+    for (let step = 0, start = 0; start < duration; step += 1, start += stepDuration) {
+      const end = Math.min(duration, start + stepDuration * 0.8);
+      const oscillator = offline.createOscillator();
+      oscillator.type = 'triangle';
+      oscillator.frequency.setValueAtTime(notes[step % notes.length], start);
+      const gain = offline.createGain();
+      gain.gain.setValueAtTime(0.13, start);
+      gain.gain.exponentialRampToValueAtTime(0.001, end);
+      oscillator.connect(gain);
+      gain.connect(master);
+      oscillator.start(start);
+      oscillator.stop(end);
+    }
+  } else if (preset === 'meme-chaos') {
+    const stepDuration = 0.22;
+
+    for (let step = 0, start = 0; start < duration; step += 1, start += stepDuration) {
+      const end = Math.min(duration, start + stepDuration * 0.88);
+      const frequency = step % 3 === 0 ? 190 : step % 3 === 1 ? 310 : 145;
+      const oscillator = offline.createOscillator();
+      oscillator.type = step % 2 === 0 ? 'sawtooth' : 'square';
+      oscillator.frequency.setValueAtTime(frequency, start);
+      oscillator.frequency.exponentialRampToValueAtTime(frequency * 0.65, end);
+      const gain = offline.createGain();
+      gain.gain.setValueAtTime(0.1, start);
+      gain.gain.exponentialRampToValueAtTime(0.001, end);
+      oscillator.connect(gain);
+      gain.connect(master);
+      oscillator.start(start);
+      oscillator.stop(end);
+    }
+  } else if (preset === 'lofi') {
     const chords = [
       [174.61, 220, 261.63, 329.63],
       [164.81, 196, 246.94, 293.66],
@@ -365,9 +507,11 @@ export default function ThreadsAutoVideoStudio() {
   const [rawComments, setRawComments] = useState('');
   const [style, setStyle] = useState<FilterStyle>('funny');
   const [targetDuration, setTargetDuration] = useState<TargetDuration>('60-90s');
-  const [voice, setVoice] = useState('vi-VN-HoaiMyNeural');
+  const [voicePresetId, setVoicePresetId] = useState('hoaimy-normal');
   const [bgmPreset, setBgmPreset] = useState<BgmPreset>('lofi');
   const [bgmVolume, setBgmVolume] = useState(0.16);
+  const [autoDucking, setAutoDucking] = useState(true);
+  const [memePunchlineBoost, setMemePunchlineBoost] = useState(true);
   const [customBgmName, setCustomBgmName] = useState('');
   const customBgmDataRef = useRef<ArrayBuffer | null>(null);
 
@@ -752,13 +896,21 @@ export default function ThreadsAutoVideoStudio() {
 
   const createSceneVoices = async (sceneList: SceneItem[]) => {
     const generatedScenes = [...sceneList];
+    const voicePreset =
+      VOICE_PRESETS.find((preset) => preset.id === voicePresetId) ?? VOICE_PRESETS[0];
+
     for (let index = 0; index < generatedScenes.length; index += 1) {
       const scene = generatedScenes[index];
       setCurrentStep(`Đang tạo giọng đọc ${index + 1}/${generatedScenes.length}...`);
       const response = await fetch('/api/tts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: scene.text, voice }),
+        body: JSON.stringify({
+          text: scene.text,
+          voice: voicePreset.voice,
+          rate: voicePreset.rate,
+          pitch: voicePreset.pitch,
+        }),
       });
       const data: unknown = await response.json();
       if (!response.ok) {
@@ -793,6 +945,8 @@ export default function ThreadsAutoVideoStudio() {
   ) => {
     const timeline: TimelineSlot[] = [];
     const audioBuffers: AudioBuffer[] = [];
+    const voiceSpans: { start: number; end: number }[] = [];
+    const punchlineSpans: { start: number; end: number }[] = [];
     let cursor = 0;
 
     for (let index = 0; index < readyScenes.length; index += 1) {
@@ -806,6 +960,13 @@ export default function ThreadsAutoVideoStudio() {
       const audioBuffer = await audioContext.decodeAudioData(await response.arrayBuffer());
       audioBuffers.push(audioBuffer);
       const totalDuration = audioBuffer.duration + AUDIO_GAP_SECONDS;
+      voiceSpans.push({ start: cursor, end: cursor + audioBuffer.duration });
+      if (memePunchlineBoost) {
+        punchlineSpans.push({
+          start: cursor + audioBuffer.duration,
+          end: cursor + totalDuration,
+        });
+      }
       timeline.push({ scene, sceneIndex: index, startTime: cursor, totalDuration });
       cursor += totalDuration;
     }
@@ -834,7 +995,40 @@ export default function ThreadsAutoVideoStudio() {
       const source = audioContext.createBufferSource();
       const gain = audioContext.createGain();
       source.buffer = background.buffer;
-      gain.gain.value = background.volume;
+      gain.gain.setValueAtTime(background.volume, startTime);
+
+      const gainEvents: { time: number; value: number; transition: number }[] = [];
+      if (autoDucking) {
+        const duckedVolume = Math.max(0.02, background.volume * 0.35);
+        for (const span of voiceSpans) {
+          gainEvents.push(
+            {
+              time: Math.max(0, span.start - 0.1),
+              value: duckedVolume,
+              transition: 0.05,
+            },
+            {
+              time: Math.min(cursor, span.end + 0.05),
+              value: background.volume,
+              transition: 0.08,
+            }
+          );
+        }
+      }
+      if (memePunchlineBoost && bgmPreset.startsWith('meme-')) {
+        const punchlineVolume = Math.min(0.85, background.volume * 1.85);
+        for (const span of punchlineSpans) {
+          gainEvents.push(
+            { time: span.start, value: punchlineVolume, transition: 0 },
+            { time: span.end, value: background.volume, transition: 0.1 }
+          );
+        }
+      }
+      gainEvents.sort((first, second) => first.time - second.time);
+      for (const event of gainEvents) {
+        gain.gain.setTargetAtTime(event.value, startTime + event.time, event.transition || 0.001);
+      }
+
       source.connect(gain);
       gain.connect(destination);
       source.start(startTime);
@@ -1358,12 +1552,15 @@ export default function ThreadsAutoVideoStudio() {
               <label className="text-xs text-zinc-300">
                 Giọng đọc
                 <select
-                  value={voice}
-                  onChange={(event) => setVoice(event.target.value)}
+                  value={voicePresetId}
+                  onChange={(event) => setVoicePresetId(event.target.value)}
                   className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-800 px-2.5 py-2 text-xs"
                 >
-                  <option value="vi-VN-HoaiMyNeural">Nữ — Hoài My</option>
-                  <option value="vi-VN-NamMinhNeural">Nam — Nam Minh</option>
+                  {VOICE_PRESETS.map((preset) => (
+                    <option key={preset.id} value={preset.id}>
+                      {preset.label}
+                    </option>
+                  ))}
                 </select>
               </label>
             </div>
@@ -1377,6 +1574,9 @@ export default function ThreadsAutoVideoStudio() {
                     onChange={(event) => setBgmPreset(event.target.value as BgmPreset)}
                     className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-800 px-2.5 py-2 text-xs text-white"
                   >
+                    <option value="meme-hype">Meme sôi động / Bass</option>
+                    <option value="meme-funny">Meme vui nhộn</option>
+                    <option value="meme-chaos">Meme hỗn loạn</option>
                     <option value="lofi">Lofi nhẹ nhàng</option>
                     <option value="dramatic">Kịch tính</option>
                     <option value="custom">Tệp nhạc riêng</option>
@@ -1397,6 +1597,26 @@ export default function ThreadsAutoVideoStudio() {
                   />
                 </label>
               </div>
+              <label className="flex items-center justify-between text-xs text-zinc-200">
+                <span>Tự giảm nhạc khi có giọng đọc</span>
+                <input
+                  type="checkbox"
+                  checked={autoDucking}
+                  disabled={bgmPreset === 'none'}
+                  onChange={(event) => setAutoDucking(event.target.checked)}
+                  className="h-4 w-4 accent-emerald-400"
+                />
+              </label>
+              <label className="flex items-center justify-between text-xs text-amber-200">
+                <span>Tăng nhạc ở nhịp nghỉ cuối câu (meme)</span>
+                <input
+                  type="checkbox"
+                  checked={memePunchlineBoost}
+                  disabled={bgmPreset === 'none' || !bgmPreset.startsWith('meme-')}
+                  onChange={(event) => setMemePunchlineBoost(event.target.checked)}
+                  className="h-4 w-4 accent-amber-400"
+                />
+              </label>
               {bgmPreset === 'custom' && (
                 <label className="mt-3 flex cursor-pointer items-center gap-2 rounded-lg border border-dashed border-zinc-700 px-3 py-2 text-xs text-zinc-300">
                   <Upload size={15} />

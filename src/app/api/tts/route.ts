@@ -4,7 +4,14 @@ import { NextResponse } from 'next/server';
 export const runtime = 'nodejs';
 
 const MAX_TEXT_LENGTH = 5_000;
-const VOICES = new Set(['vi-VN-HoaiMyNeural', 'vi-VN-NamMinhNeural']);
+const VOICES = new Set([
+  'vi-VN-HoaiMyNeural',
+  'vi-VN-NamMinhNeural',
+  'en-US-JennyNeural',
+  'en-US-AndrewNeural',
+]);
+const RATES = new Set(['+0%', '+18%', '-6%', '+15%', '-5%', '+5%']);
+const PITCHES = new Set(['+0Hz', '+4Hz', '-3Hz', '-8Hz']);
 
 function escapeXmlText(value: string) {
   return value.replace(/[<>&"']/g, (character) => {
@@ -36,7 +43,12 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Dữ liệu gửi lên không hợp lệ.' }, { status: 400 });
   }
 
-  const { text, voice } = payload as { text?: unknown; voice?: unknown };
+  const { text, voice, rate, pitch } = payload as {
+    text?: unknown;
+    voice?: unknown;
+    rate?: unknown;
+    pitch?: unknown;
+  };
   if (typeof text !== 'string' || !text.trim()) {
     return NextResponse.json({ error: 'Vui lòng nhập nội dung cần đọc.' }, { status: 400 });
   }
@@ -53,6 +65,16 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Giọng đọc không được hỗ trợ.' }, { status: 400 });
   }
 
+  const selectedRate = rate === undefined ? '+0%' : rate;
+  if (typeof selectedRate !== 'string' || !RATES.has(selectedRate)) {
+    return NextResponse.json({ error: 'Tốc độ giọng đọc không được hỗ trợ.' }, { status: 400 });
+  }
+
+  const selectedPitch = pitch === undefined ? '+0Hz' : pitch;
+  if (typeof selectedPitch !== 'string' || !PITCHES.has(selectedPitch)) {
+    return NextResponse.json({ error: 'Cao độ giọng đọc không được hỗ trợ.' }, { status: 400 });
+  }
+
   const tts = new MsEdgeTTS({
     connectionTimeoutMs: 10_000,
     synthesisTimeoutMs: 45_000,
@@ -64,7 +86,10 @@ export async function POST(request: Request) {
       OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3
     );
 
-    const { audioStream } = tts.toStream(escapeXmlText(text.trim()));
+    const { audioStream } = tts.toStream(escapeXmlText(text.trim()), {
+      rate: selectedRate,
+      pitch: selectedPitch,
+    });
     const audio = await new Promise<Buffer>((resolve, reject) => {
       const chunks: Uint8Array[] = [];
       let settled = false;
