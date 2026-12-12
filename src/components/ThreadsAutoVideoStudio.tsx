@@ -24,6 +24,74 @@ type BgmPreset =
 type FilterStyle = 'funny' | 'deep' | 'drama';
 type TargetDuration = '60-90s' | '30-45s';
 type CommentSource = 'manual' | 'public';
+type SourceTab = 'url' | 'manual';
+type VisualMode = 'card-focus' | 'montage-stack' | 'split-reaction' | 'error-popups' | 'outro-bars';
+type CommentLayoutMode = 'per-scene' | 'pinned-card' | 'pinned-inline';
+
+const DEFAULT_MULTI_SCENES = [
+  'Viết câu mở đầu cho câu chuyện của bạn.',
+  'Thêm diễn biến tiếp theo ở đây.',
+  'Kết thúc bằng một ý chính hoặc câu hỏi.',
+];
+
+const BASE_ABBREVIATION_MAP: Record<string, string> = {
+  ko: 'không',
+  k: 'không',
+  kh: 'không',
+  kg: 'không',
+  k0: 'không',
+  hok: 'không',
+  hông: 'không',
+  đc: 'được',
+  dc: 'được',
+  nt: 'nhắn tin',
+  ntn: 'như thế nào',
+  kb: 'kết bạn',
+  z: 'vậy',
+  zậy: 'vậy',
+  v: 'vậy',
+  r: 'rồi',
+  rui: 'rồi',
+  ng: 'người',
+  ngta: 'người ta',
+  nch: 'nói chuyện',
+  nc: 'nói chuyện',
+  bt: 'bình thường',
+  bik: 'biết',
+  cx: 'cũng',
+  cũg: 'cũng',
+  m: 'mình',
+  mk: 'mình',
+  t: 'tôi',
+  b: 'bạn',
+  bn: 'bạn',
+  ae: 'anh em',
+  ad: 'admin',
+  sp: 'sản phẩm',
+  ib: 'nhắn tin',
+  rep: 'trả lời',
+  mn: 'mọi người',
+  ny: 'người yêu',
+  nyc: 'người yêu cũ',
+  tg: 'thời gian',
+  vs: 'với',
+  j: 'gì',
+  s: 'sao',
+  ms: 'mới',
+  trc: 'trước',
+  h: 'giờ',
+  pg: 'phút giây',
+  okela: 'ổn nhé',
+  oke: 'ổn',
+  ok: 'ổn',
+  thg: 'thằng',
+  lm: 'làm',
+  đt: 'điện thoại',
+  fb: 'phây búc',
+  ig: 'in ta gram',
+  yt: 'iu túp',
+  tt: 'tíc tốc',
+};
 
 interface VoicePreset {
   id: string;
@@ -101,6 +169,7 @@ interface WordTiming {
 interface SceneItem {
   id: string;
   type: SceneType;
+  visualMode: VisualMode;
   authorName: string;
   username: string;
   parentText: string;
@@ -148,6 +217,7 @@ const AUDIO_GAP_SECONDS = 0.85;
 const EMPTY_SCENE: SceneItem = {
   id: 'empty',
   type: 'standard',
+  visualMode: 'card-focus',
   authorName: 'Threads',
   username: 'threads',
   parentText: '',
@@ -162,6 +232,51 @@ const EMPTY_SCENE: SceneItem = {
   duration: 4,
   timings: [],
 };
+
+function parseCustomPairs(rawPairs: string): Record<string, string> {
+  const result: Record<string, string> = {};
+  for (const part of rawPairs.split(/[,;\n]+/)) {
+    const separator = part.search(/[:=]/);
+    if (separator < 0) continue;
+    const key = part.slice(0, separator).trim().toLocaleLowerCase();
+    const value = part.slice(separator + 1).trim();
+    if (key && value) result[key] = value;
+  }
+  return result;
+}
+
+function expandAbbreviations(input: string, enabled: boolean, customPairsText: string) {
+  if (!enabled || !input.trim()) return input;
+  const dictionary = { ...BASE_ABBREVIATION_MAP, ...parseCustomPairs(customPairsText) };
+
+  return input
+    .split('\n')
+    .map((line) =>
+      line
+        .split(/(\s+|[.,!?;:"'()[\]{}…/\\+-]+)/)
+        .map((token) => {
+          const replacement = dictionary[token.toLocaleLowerCase()];
+          if (!replacement) return token;
+          const firstCharacter = token.charAt(0);
+          return firstCharacter && firstCharacter === firstCharacter.toLocaleUpperCase()
+            ? replacement.charAt(0).toLocaleUpperCase() + replacement.slice(1)
+            : replacement;
+        })
+        .join('')
+    )
+    .join('\n');
+}
+
+function inferVisualMode(index: number, total: number, text: string): VisualMode {
+  const normalizedText = text.toLocaleLowerCase();
+  if (index === total - 1 && total >= 3) return 'outro-bars';
+  if (['lỗi', 'block', 'chết', 'không tải'].some((phrase) => normalizedText.includes(phrase))) {
+    return 'error-popups';
+  }
+  if (index === 0) return 'montage-stack';
+  if (index % 2 === 1) return 'split-reaction';
+  return 'card-focus';
+}
 
 function drawRoundRect(
   ctx: CanvasRenderingContext2D,
@@ -504,9 +619,15 @@ function measureAudioDuration(dataUrl: string) {
 }
 
 export default function ThreadsAutoVideoStudio() {
+  const [sourceTab, setSourceTab] = useState<SourceTab>('url');
   const [threadUrl, setThreadUrl] = useState('');
+  const [manualScript, setManualScript] = useState(DEFAULT_MULTI_SCENES.join('\n'));
+  const [expandAbbrev, setExpandAbbrev] = useState(true);
+  const [customAbbrevPairs, setCustomAbbrevPairs] = useState('');
   const [rawComments, setRawComments] = useState('');
   const [commentSource, setCommentSource] = useState<CommentSource>('manual');
+  const [commentLayout, setCommentLayout] = useState<CommentLayoutMode>('per-scene');
+  const [captionSampleMode, setCaptionSampleMode] = useState(false);
   const [style, setStyle] = useState<FilterStyle>('funny');
   const [targetDuration, setTargetDuration] = useState<TargetDuration>('60-90s');
   const [voicePresetId, setVoicePresetId] = useState('hoaimy-normal');
@@ -581,6 +702,32 @@ export default function ThreadsAutoVideoStudio() {
       return;
     }
 
+    if (scene.visualMode === 'montage-stack') {
+      for (let layer = 2; layer >= 0; layer -= 1) {
+        context.fillStyle = `rgba(16, 185, 129, ${0.08 + layer * 0.04})`;
+        drawRoundRect(
+          context,
+          width / 2 - 300 + layer * 18,
+          height / 2 - 440 + layer * 20,
+          600,
+          880,
+          30
+        );
+        context.fill();
+      }
+    } else if (scene.visualMode === 'split-reaction') {
+      context.fillStyle = 'rgba(99, 102, 241, 0.12)';
+      context.fillRect(0, 0, width / 2, height);
+      context.fillStyle = 'rgba(236, 72, 153, 0.1)';
+      context.fillRect(width / 2, 0, width / 2, height);
+      context.fillStyle = 'rgba(255,255,255,0.2)';
+      context.fillRect(width / 2 - 2, 0, 4, height);
+    } else if (scene.visualMode === 'outro-bars') {
+      context.fillStyle = 'rgba(16, 185, 129, 0.22)';
+      context.fillRect(0, 0, width, 54);
+      context.fillRect(0, height - 54, width, 54);
+    }
+
     const getImage = (url: string | null) => {
       if (!url) return null;
       const cached = imageCacheRef.current[url];
@@ -640,7 +787,73 @@ export default function ThreadsAutoVideoStudio() {
       );
     };
 
-    if (scene.type === 'meme') {
+    const rootScene = sceneListRef.current[0];
+    if (
+      scene.type !== 'meme' &&
+      rootScene &&
+      rootScene.id !== scene.id &&
+      commentLayout !== 'per-scene'
+    ) {
+      const rootY = 76;
+      const rootHeight = 250;
+      context.fillStyle = '#fff';
+      drawRoundRect(context, cardX, rootY, cardWidth, rootHeight, 24);
+      context.fill();
+      drawHeader(cardX + 28, rootY + 18, rootScene.authorName, rootScene.username);
+      context.font = '500 23px system-ui, sans-serif';
+      context.fillStyle = '#18181b';
+      const rootLines = wrapText(context, rootScene.text, cardWidth - 60).slice(0, 3);
+      let rootTextY = rootY + 88;
+      for (const line of rootLines) {
+        context.fillText(line, cardX + 30, rootTextY);
+        rootTextY += 31;
+      }
+      if (rootScene.postImgBase64) {
+        const rootImage = getImage(rootScene.postImgBase64);
+        if (rootImage) {
+          context.save();
+          drawRoundRect(context, cardX + 30, rootY + 174, 155, 58, 12);
+          context.clip();
+          const ratio = Math.max(155 / rootImage.width, 58 / rootImage.height);
+          context.drawImage(
+            rootImage,
+            cardX + 30 + (155 - rootImage.width * ratio) / 2,
+            rootY + 174 + (58 - rootImage.height * ratio) / 2,
+            rootImage.width * ratio,
+            rootImage.height * ratio
+          );
+          context.restore();
+        }
+      }
+
+      const inline = commentLayout === 'pinned-inline';
+      const replyX = cardX + (inline ? 28 : 0);
+      const replyWidth = cardWidth - (inline ? 28 : 0);
+      const replyY = rootY + rootHeight + 30;
+      const replyHeight = 500;
+      context.fillStyle = inline ? '#ecfdf5' : '#fff';
+      drawRoundRect(context, replyX, replyY, replyWidth, replyHeight, 24);
+      context.fill();
+      if (inline) {
+        context.strokeStyle = '#34d399';
+        context.lineWidth = 4;
+        context.beginPath();
+        context.moveTo(cardX + 52, rootY + rootHeight);
+        context.lineTo(cardX + 52, replyY);
+        context.stroke();
+      }
+      drawHeader(replyX + 28, replyY + 20, scene.authorName, scene.username);
+      context.font = '500 25px system-ui, sans-serif';
+      context.fillStyle = '#09090b';
+      const replyLines = wrapText(context, scene.text || 'Nhập nội dung cảnh này...', replyWidth - 60)
+        .slice(0, 8);
+      let replyTextY = replyY + 98;
+      for (const line of replyLines) {
+        context.fillText(line, replyX + 30, replyTextY);
+        replyTextY += 36;
+      }
+      drawStats(replyX + 30, replyY + replyHeight - 38);
+    } else if (scene.type === 'meme') {
       context.font = '500 26px system-ui, sans-serif';
       const lines = wrapText(context, scene.text || 'Bình luận phản ứng', cardWidth - 60).slice(0, 5);
       const lineHeight = 36;
@@ -808,7 +1021,36 @@ export default function ThreadsAutoVideoStudio() {
       drawStats(cardX + 32, cardY + cardHeight - 39);
     }
 
-    if (scene.timings.length > 0 && localTime <= scene.duration + 0.2) {
+    if (scene.visualMode === 'error-popups') {
+      context.fillStyle = 'rgba(127, 29, 29, 0.92)';
+      drawRoundRect(context, width - 255, 74, 215, 54, 14);
+      context.fill();
+      context.fillStyle = '#fee2e2';
+      context.font = '700 17px system-ui, sans-serif';
+      context.textAlign = 'center';
+      context.fillText('Thông báo minh họa', width - 147, 108);
+    }
+
+    if (scene.visualMode === 'outro-bars' && localTime >= scene.duration * 0.72) {
+      context.fillStyle = 'rgba(9, 9, 11, 0.82)';
+      context.fillRect(0, 0, width, 110);
+      context.fillRect(0, height - 110, width, 110);
+      context.fillStyle = '#a7f3d0';
+      context.font = '800 24px system-ui, sans-serif';
+      context.textAlign = 'center';
+      context.fillText('KẾT THÚC', width / 2, height - 67);
+    }
+
+    if (captionSampleMode) {
+      context.font = '900 40px system-ui, sans-serif';
+      context.textAlign = 'center';
+      context.textBaseline = 'alphabetic';
+      context.lineWidth = 8;
+      context.strokeStyle = '#000';
+      context.strokeText('ĐÂY LÀ CHỮ MẪU', width / 2, height - 160);
+      context.fillStyle = '#facc15';
+      context.fillText('ĐÂY LÀ CHỮ MẪU', width / 2, height - 160);
+    } else if (scene.timings.length > 0 && localTime <= scene.duration + 0.2) {
       const activeIndex = scene.timings.findIndex(
         (timing) => localTime >= timing.start && localTime <= timing.end
       );
@@ -833,7 +1075,7 @@ export default function ThreadsAutoVideoStudio() {
         x += context.measureText(word).width;
       }
     }
-  }, []);
+  }, [captionSampleMode, commentLayout]);
 
   const activeScene = scenes[activeSceneIdx];
 
@@ -903,12 +1145,13 @@ export default function ThreadsAutoVideoStudio() {
 
     for (let index = 0; index < generatedScenes.length; index += 1) {
       const scene = generatedScenes[index];
+      const speechText = expandAbbreviations(scene.text, expandAbbrev, customAbbrevPairs);
       setCurrentStep(`Đang tạo giọng đọc ${index + 1}/${generatedScenes.length}...`);
       const response = await fetch('/api/tts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          text: scene.text,
+          text: speechText,
           voice: voicePreset.voice,
           rate: voicePreset.rate,
           pitch: voicePreset.pitch,
@@ -930,9 +1173,10 @@ export default function ThreadsAutoVideoStudio() {
       const duration = await measureAudioDuration(data.audioBase64);
       generatedScenes[index] = {
         ...scene,
+        text: speechText,
         audioBase64: data.audioBase64,
         duration,
-        timings: createWordTimings(scene.text, duration),
+        timings: createWordTimings(speechText, duration),
       };
       setScenes([...generatedScenes]);
     }
@@ -1249,9 +1493,13 @@ export default function ThreadsAutoVideoStudio() {
         }
       }
 
-      setScenes(nextScenes);
+      const visuallyPreparedScenes = nextScenes.map((scene, index) => ({
+        ...scene,
+        visualMode: inferVisualMode(index, nextScenes.length, scene.text),
+      }));
+      setScenes(visuallyPreparedScenes);
       setActiveSceneIdx(0);
-      const generatedScenes = await createSceneVoices(nextScenes);
+      const generatedScenes = await createSceneVoices(visuallyPreparedScenes);
 
       setCurrentStep('Đang phát thử toàn bộ video...');
       await playSequence(generatedScenes, previewContext);
@@ -1303,6 +1551,73 @@ export default function ThreadsAutoVideoStudio() {
       await playSequence(generatedScenes, previewContext);
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : 'Không thể tạo giọng đọc.');
+      setCurrentStep('');
+      stopPreview();
+    } finally {
+      setIsProcessing(false);
+      if (previewContext && previewContext !== previewAudioContextRef.current) {
+        if (previewContext.state !== 'closed') {
+          await previewContext.close().catch((error: unknown) => {
+            console.warn('Could not close preview audio context:', error);
+          });
+        }
+      }
+    }
+  };
+
+  const handleCreateManualVideo = async () => {
+    setErrorMessage('');
+    const scriptLines = manualScript
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean);
+    const sceneLimit = targetDuration === '60-90s' ? MAX_SCENES : 6;
+    if (scriptLines.length === 0) {
+      setErrorMessage('Hãy nhập ít nhất một cảnh vào kịch bản.');
+      return;
+    }
+    if (scriptLines.length > sceneLimit) {
+      setErrorMessage(`Độ dài đã chọn hỗ trợ tối đa ${sceneLimit} cảnh.`);
+      return;
+    }
+    if (scriptLines.some((line) => line.length > MAX_SCENE_TEXT_LENGTH)) {
+      setErrorMessage(`Mỗi cảnh không được vượt quá ${MAX_SCENE_TEXT_LENGTH} ký tự.`);
+      return;
+    }
+
+    stopPreview();
+    if (exportedUrlRef.current) {
+      URL.revokeObjectURL(exportedUrlRef.current);
+      exportedUrlRef.current = null;
+      setExportedVideoUrl(null);
+    }
+    setIsProcessing(true);
+    let previewContext: AudioContext | null = null;
+    try {
+      previewContext = new (getAudioContextConstructor())();
+      previewAudioContextRef.current = previewContext;
+      await previewContext.resume();
+      if (previewContext.state !== 'running') {
+        throw new Error('Trình duyệt chưa cho phép phát âm thanh. Hãy thử lại.');
+      }
+
+      const manualScenes: SceneItem[] = scriptLines.map((text, index) => ({
+        ...EMPTY_SCENE,
+        id: `manual-${createId()}`,
+        type: index === 0 ? 'standard' : 'reply',
+        authorName: 'Kịch bản thủ công',
+        username: 'ban',
+        parentText: index === 0 ? '' : scriptLines[0],
+        text,
+        visualMode: inferVisualMode(index, scriptLines.length, text),
+      }));
+      setScenes(manualScenes);
+      setActiveSceneIdx(0);
+      const generatedScenes = await createSceneVoices(manualScenes);
+      setCurrentStep('Đang phát thử toàn bộ video...');
+      await playSequence(generatedScenes, previewContext);
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : 'Không thể tạo video lúc này.');
       setCurrentStep('');
       stopPreview();
     } finally {
@@ -1500,6 +1815,43 @@ export default function ThreadsAutoVideoStudio() {
     setErrorMessage('');
   };
 
+  const handleSceneImageUpload = (
+    event: React.ChangeEvent<HTMLInputElement>,
+    sceneIndex: number
+  ) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setErrorMessage('Hãy chọn một tệp ảnh hợp lệ.');
+      event.target.value = '';
+      return;
+    }
+    if (file.size > 8 * 1024 * 1024) {
+      setErrorMessage('Ảnh của mỗi cảnh tối đa 8 MB.');
+      event.target.value = '';
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onerror = () => setErrorMessage('Không đọc được ảnh đã chọn.');
+    reader.onload = () => {
+      if (typeof reader.result !== 'string') {
+        setErrorMessage('Định dạng ảnh đã chọn không hợp lệ.');
+        return;
+      }
+      const image = new Image();
+      image.onerror = () => setErrorMessage('Không thể mở ảnh đã chọn.');
+      image.onload = () => {
+        imageCacheRef.current[reader.result as string] = image;
+        updateScene(sceneIndex, { postImgBase64: reader.result as string });
+        setErrorMessage('');
+      };
+      image.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+    event.target.value = '';
+  };
+
   const handleAddScene = () => {
     if (scenes.length >= MAX_SCENES) {
       setErrorMessage(`Tối đa ${MAX_SCENES} cảnh cho mỗi video.`);
@@ -1550,49 +1902,94 @@ export default function ThreadsAutoVideoStudio() {
               </div>
             </div>
 
-            <label className="mb-1 block text-xs text-zinc-300">Liên kết bài viết Threads</label>
-            <input
-              value={threadUrl}
-              onChange={(event) => setThreadUrl(event.target.value)}
-              placeholder="https://www.threads.net/@username/post/..."
-              className="w-full rounded-xl border border-zinc-700 bg-zinc-800 px-3.5 py-3 text-sm outline-none focus:border-emerald-400"
-              type="url"
-              maxLength={2_000}
-            />
-
-            <label className="mb-1 mt-3 block text-xs text-zinc-300">
-              Nguồn bình luận
-              <select
-                value={commentSource}
-                onChange={(event) => setCommentSource(event.target.value as CommentSource)}
-                className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-800 px-2.5 py-2 text-xs"
+            <div className="mb-3 flex gap-2">
+              <button
+                type="button"
+                onClick={() => setSourceTab('url')}
+                className={`rounded-lg px-3 py-2 text-xs font-medium ${
+                  sourceTab === 'url'
+                    ? 'bg-emerald-400 text-zinc-950'
+                    : 'bg-zinc-800 text-zinc-300'
+                }`}
               >
-                <option value="manual">Tôi sẽ dán bình luận</option>
-                <option value="public">Quét bình luận công khai từ bài viết</option>
-              </select>
-            </label>
-            {commentSource === 'manual' ? (
+                Từ bài Threads
+              </button>
+              <button
+                type="button"
+                onClick={() => setSourceTab('manual')}
+                className={`rounded-lg px-3 py-2 text-xs font-medium ${
+                  sourceTab === 'manual'
+                    ? 'bg-emerald-400 text-zinc-950'
+                    : 'bg-zinc-800 text-zinc-300'
+                }`}
+              >
+                Kịch bản thủ công
+              </button>
+            </div>
+
+            {sourceTab === 'url' ? (
               <>
                 <label className="mb-1 block text-xs text-zinc-300">
-                  Bình luận thật đã copy (tùy chọn)
+                  Liên kết bài viết Threads
                 </label>
-                <textarea
-                  value={rawComments}
-                  onChange={(event) => setRawComments(event.target.value)}
-                  rows={4}
-                  maxLength={15_000}
-                  placeholder="Dán bình luận bạn đã copy từ Threads. AI chỉ chọn lọc từ nội dung này; để trống nếu chỉ muốn làm video bài gốc."
-                  className="w-full resize-y rounded-xl border border-zinc-700 bg-zinc-800 px-3 py-2.5 text-xs leading-relaxed outline-none focus:border-emerald-400"
+                <input
+                  value={threadUrl}
+                  onChange={(event) => setThreadUrl(event.target.value)}
+                  placeholder="https://www.threads.net/@username/post/..."
+                  className="w-full rounded-xl border border-zinc-700 bg-zinc-800 px-3.5 py-3 text-sm outline-none focus:border-emerald-400"
+                  type="url"
+                  maxLength={2_000}
                 />
-                <p className="mt-1 text-[11px] text-zinc-500">
-                  Chế độ này chỉ dùng bình luận bạn tự dán.
-                </p>
+
+                <label className="mb-1 mt-3 block text-xs text-zinc-300">
+                  Nguồn bình luận
+                  <select
+                    value={commentSource}
+                    onChange={(event) => setCommentSource(event.target.value as CommentSource)}
+                    className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-800 px-2.5 py-2 text-xs"
+                  >
+                    <option value="manual">Tôi sẽ dán bình luận</option>
+                    <option value="public">Quét bình luận công khai từ bài viết</option>
+                  </select>
+                </label>
+                {commentSource === 'manual' ? (
+                  <>
+                    <label className="mb-1 block text-xs text-zinc-300">
+                      Bình luận thật đã copy (tùy chọn)
+                    </label>
+                    <textarea
+                      value={rawComments}
+                      onChange={(event) => setRawComments(event.target.value)}
+                      rows={4}
+                      maxLength={15_000}
+                      placeholder="Dán bình luận bạn đã copy từ Threads. AI chỉ chọn lọc từ nội dung này; để trống nếu chỉ muốn làm video bài gốc."
+                      className="w-full resize-y rounded-xl border border-zinc-700 bg-zinc-800 px-3 py-2.5 text-xs leading-relaxed outline-none focus:border-emerald-400"
+                    />
+                    <p className="mt-1 text-[11px] text-zinc-500">
+                      Chế độ này chỉ dùng bình luận bạn tự dán.
+                    </p>
+                  </>
+                ) : (
+                  <p className="text-[11px] text-zinc-500">
+                    Chỉ dùng bình luận công khai trích xuất được từ HTML của bài viết; không tạo thêm
+                    bình luận, tên người dùng hoặc số liệu tương tác.
+                  </p>
+                )}
               </>
             ) : (
-              <p className="text-[11px] text-zinc-500">
-                Chỉ dùng bình luận công khai trích xuất được từ HTML của bài viết; không tạo thêm
-                bình luận, tên người dùng hoặc số liệu tương tác.
-              </p>
+              <>
+                <label className="mb-1 block text-xs text-zinc-300">
+                  Mỗi dòng là một cảnh (tối đa {targetDuration === '60-90s' ? MAX_SCENES : 6} cảnh)
+                </label>
+                <textarea
+                  value={manualScript}
+                  onChange={(event) => setManualScript(event.target.value)}
+                  rows={7}
+                  maxLength={MAX_SCENES * MAX_SCENE_TEXT_LENGTH}
+                  placeholder="Nhập mỗi cảnh trên một dòng."
+                  className="w-full resize-y rounded-xl border border-zinc-700 bg-zinc-800 px-3 py-2.5 text-xs leading-relaxed outline-none focus:border-emerald-400"
+                />
+              </>
             )}
             <p className="mt-1 text-[11px] text-zinc-500">
               Khi dùng AI, phần văn bản được gửi tới Gemini; nếu Threads chặn metadata, URL có thể
@@ -1602,6 +1999,31 @@ export default function ThreadsAutoVideoStudio() {
               Thời lượng là ước tính theo giọng đọc thực tế; video có thể ngắn hơn nếu không có đủ
               bình luận thật phù hợp.
             </p>
+
+            <div className="mt-3 rounded-xl border border-zinc-800 bg-zinc-950/70 p-3">
+              <label className="flex items-center justify-between text-xs text-zinc-200">
+                <span>Mở rộng từ viết tắt trước khi tạo giọng đọc</span>
+                <input
+                  type="checkbox"
+                  checked={expandAbbrev}
+                  onChange={(event) => setExpandAbbrev(event.target.checked)}
+                  className="h-4 w-4 accent-emerald-400"
+                />
+              </label>
+              {expandAbbrev && (
+                <label className="mt-2 block text-[11px] text-zinc-400">
+                  Từ viết tắt riêng (ví dụ: <code>ib=nhắn tin</code>)
+                  <textarea
+                    value={customAbbrevPairs}
+                    onChange={(event) => setCustomAbbrevPairs(event.target.value)}
+                    maxLength={1_000}
+                    rows={2}
+                    placeholder="ib=nhắn tin, ny=người yêu"
+                    className="mt-1 w-full resize-y rounded-lg border border-zinc-700 bg-zinc-800 px-2.5 py-2 text-xs text-white outline-none focus:border-emerald-400"
+                  />
+                </label>
+              )}
+            </div>
 
             <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
               <label className="text-xs text-zinc-300">
@@ -1719,12 +2141,22 @@ export default function ThreadsAutoVideoStudio() {
 
             <button
               type="button"
-              onClick={handleOneClickCreate}
-              disabled={isProcessing || isExporting || !threadUrl.trim()}
+              onClick={() =>
+                sourceTab === 'url' ? void handleOneClickCreate() : void handleCreateManualVideo()
+              }
+              disabled={
+                isProcessing ||
+                isExporting ||
+                (sourceTab === 'url' ? !threadUrl.trim() : !manualScript.trim())
+              }
               className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-400 px-4 py-3.5 text-sm font-bold text-zinc-950 shadow-lg shadow-emerald-500/10 transition hover:bg-emerald-300 disabled:cursor-not-allowed disabled:opacity-45"
             >
               {isProcessing ? <LoaderCircle className="animate-spin" size={18} /> : <Sparkles size={18} />}
-              {isProcessing ? 'Đang tạo video...' : 'Tạo video từ Threads'}
+              {isProcessing
+                ? 'Đang tạo video...'
+                : sourceTab === 'url'
+                  ? 'Tạo video từ Threads'
+                  : 'Tạo video từ kịch bản'}
             </button>
           </div>
 
@@ -1788,6 +2220,32 @@ export default function ThreadsAutoVideoStudio() {
                 </div>
               </div>
 
+              <div className="mb-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <label className="text-[11px] text-zinc-300">
+                  Bố cục bình luận
+                  <select
+                    value={commentLayout}
+                    onChange={(event) =>
+                      setCommentLayout(event.target.value as CommentLayoutMode)
+                    }
+                    className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-800 px-2.5 py-2 text-xs"
+                  >
+                    <option value="per-scene">Thẻ riêng từng cảnh</option>
+                    <option value="pinned-card">Ghim bài gốc dạng thẻ</option>
+                    <option value="pinned-inline">Ghim bài gốc dạng luồng</option>
+                  </select>
+                </label>
+                <label className="flex items-end gap-2 pb-2 text-[11px] text-zinc-300">
+                  <input
+                    type="checkbox"
+                    checked={captionSampleMode}
+                    onChange={(event) => setCaptionSampleMode(event.target.checked)}
+                    className="h-4 w-4 accent-emerald-400"
+                  />
+                  Xem thử kiểu phụ đề
+                </label>
+              </div>
+
               <div className="max-h-72 space-y-2 overflow-y-auto pr-1">
                 {scenes.map((scene, index) => (
                   <article
@@ -1826,14 +2284,46 @@ export default function ThreadsAutoVideoStudio() {
                       </div>
                     </div>
                     {showEditor ? (
-                      <textarea
-                        rows={2}
-                        maxLength={MAX_SCENE_TEXT_LENGTH}
-                        value={scene.text}
-                        onClick={(event) => event.stopPropagation()}
-                        onChange={(event) => updateScene(index, { text: event.target.value })}
-                        className="w-full resize-y rounded-lg bg-zinc-900 p-2 text-xs text-white outline-none focus:ring-1 focus:ring-emerald-500"
-                      />
+                      <>
+                        <textarea
+                          rows={2}
+                          maxLength={MAX_SCENE_TEXT_LENGTH}
+                          value={scene.text}
+                          onClick={(event) => event.stopPropagation()}
+                          onChange={(event) => updateScene(index, { text: event.target.value })}
+                          className="w-full resize-y rounded-lg bg-zinc-900 p-2 text-xs text-white outline-none focus:ring-1 focus:ring-emerald-500"
+                        />
+                        <label className="mt-2 block text-[11px] text-zinc-400">
+                          Kiểu hình ảnh
+                          <select
+                            value={scene.visualMode}
+                            onClick={(event) => event.stopPropagation()}
+                            onChange={(event) =>
+                              updateScene(index, {
+                                visualMode: event.target.value as VisualMode,
+                              })
+                            }
+                            className="mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1.5 text-xs text-white"
+                          >
+                            <option value="card-focus">Thẻ tập trung</option>
+                            <option value="montage-stack">Chồng lớp</option>
+                            <option value="split-reaction">Chia đôi phản ứng</option>
+                            <option value="error-popups">Thông báo bật lên</option>
+                            <option value="outro-bars">Thanh kết thúc</option>
+                          </select>
+                        </label>
+                        <label className="mt-2 flex cursor-pointer items-center gap-2 text-[11px] text-emerald-300">
+                          <Upload size={13} />
+                          {scene.postImgBase64 ? 'Đổi ảnh cảnh' : 'Tải ảnh cho cảnh'}
+                          <input
+                            type="file"
+                            accept="image/*"
+                            className="sr-only"
+                            onClick={(event) => event.stopPropagation()}
+                            onChange={(event) => handleSceneImageUpload(event, index)}
+                          />
+                        </label>
+                      </>
                     ) : (
                       <p className="line-clamp-2 text-xs text-zinc-300">{scene.text}</p>
                     )}
